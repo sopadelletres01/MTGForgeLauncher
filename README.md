@@ -183,24 +183,11 @@ Algunos antivirus pueden ralentizar:
 
 ---
 
-# Futuras mejoras
-
-Posibles mejoras futuras:
-
-- Launcher gráfico
-- Barra de progreso
-- EXE standalone
-- Auto-update del launcher
-- Verificación SHA256
-- Rollback automático avanzado
-
----
-
 # Créditos
 
 Forge:
 
-https://github.com/Card-Forge/forge
+[https://github.com/Card-Forge/forge](https://github.com/Card-Forge/forge)
 
 7-Zip:
 
