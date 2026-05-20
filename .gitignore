@@ -1,0 +1,30 @@
+# Carpetas y archivos temporales
+temp/
+staging/
+temp_version.txt
+
+# Forge
+Forge/
+
+# Backup local
+backup/
+
+# Logs
+*.log
+
+# PowerShell metadata
+*.psd1
+*.psm1
+
+# Windows
+Thumbs.db
+Desktop.ini
+
+# VSCode
+.vscode/
+
+# Visual Studio
+.vs/
+
+# Python cache por si acaso
+__pycache__/
