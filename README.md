@@ -91,7 +91,7 @@ Doble clic en `ForgeLauncher.bat`.
 
 ## Volver a la versión anterior
 
-Los snapshots diarios a veces traen fallos. Si la versión nueva no te funciona, haz doble clic en `RestaurarVersionAnterior.bat`.
+Los snapshots diarios a veces traen fallos. Si la versión nueva no te funciona, haz doble clic en `RestorePreviousVersion.bat`.
 
 - Intercambia la versión instalada con la guardada en `backup/` y abre Forge.
 - Si lo vuelves a ejecutar, vuelves a la otra versión.
@@ -114,7 +114,7 @@ ForgeLauncher/
 ├── staging/                       ← instalación temporal segura
 │
 ├── ForgeLauncher.bat              ← abre Forge (lo que tienes que usar)
-├── RestaurarVersionAnterior.bat   ← vuelve a la versión anterior
+├── RestorePreviousVersion.bat     ← vuelve a la versión anterior
 ├── launcher.ps1                   ← launcher principal
 ├── updater.ps1                    ← sistema de actualización
 ├── rollback.ps1                   ← restauración de la versión anterior

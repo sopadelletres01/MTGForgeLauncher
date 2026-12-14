@@ -1,5 +1,5 @@
 # Intercambia la instalacion actual de Forge con la de backup/ y abre Forge.
-# Se ejecuta con doble clic en RestaurarVersionAnterior.bat. Como es un
+# Se ejecuta con doble clic en RestorePreviousVersion.bat. Como es un
 # intercambio, volver a ejecutarlo deshace la restauracion.
 
 $base = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -102,7 +102,7 @@ if ($hadForge) {
 }
 
 Write-Host "Restaurada la version $previousLabel."
-Write-Host "Para volver a la otra, ejecuta otra vez RestaurarVersionAnterior.bat."
+Write-Host "Para volver a la otra, ejecuta otra vez RestorePreviousVersion.bat."
 
 # -------------------------
 # ARRANCAR FORGE

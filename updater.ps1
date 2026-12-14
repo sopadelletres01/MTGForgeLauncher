@@ -177,7 +177,7 @@ try {
 Set-Content -Path $versionFile -Value $Version -NoNewline -Encoding ASCII
 
 # Version que queda en backup/, para poder restaurarla con
-# RestaurarVersionAnterior.bat
+# RestorePreviousVersion.bat
 if ($hadForge -and $oldVersion) {
     Set-Content -Path $backupVersionFile -Value $oldVersion -NoNewline -Encoding ASCII
 }
