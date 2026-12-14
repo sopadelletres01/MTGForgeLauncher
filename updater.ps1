@@ -17,25 +17,50 @@ New-Item -ItemType Directory -Force -Path $staging | Out-Null
 Write-Host "Obteniendo snapshot..."
 
 # -------------------------
-# API GITHUB
+# VERSION (sin API de GitHub)
 # -------------------------
-$api = "https://api.github.com/repos/Card-Forge/forge/releases/tags/daily-snapshots"
-
-$response = Invoke-RestMethod $api -Headers @{
-    "User-Agent" = "Forge-Updater"
+# Evita el rate limit de api.github.com: construimos la URL
+# directa con la version ya descargada por launcher.ps1.
+$versionFile = "$base\temp_version.txt"
+if (-not (Test-Path $versionFile)) {
+    $versionFile = "$base\version.txt"
 }
 
-$asset = $response.assets | Where-Object { $_.name -like "*.tar.bz2" }
-
-if (-not $asset) {
-    Write-Host "ERROR: no se encontró tar.bz2"
-    exit
+if (-not (Test-Path $versionFile)) {
+    try {
+        Invoke-WebRequest `
+            "https://github.com/Card-Forge/forge/releases/download/daily-snapshots/version.txt" `
+            -OutFile "$base\temp_version.txt" `
+            -UseBasicParsing
+        $versionFile = "$base\temp_version.txt"
+    } catch {
+        Write-Host "ERROR: no se pudo obtener version.txt"
+        Write-Host $_.Exception.Message
+        exit 1
+    }
 }
 
-$file = "$temp\$($asset.name)"
+$version = (Get-Content $versionFile -Raw).Trim()
+if (-not $version) {
+    Write-Host "ERROR: version vacia"
+    exit 1
+}
 
-Write-Host "Descargando: $($asset.name)"
-curl.exe -L --progress-bar $asset.browser_download_url -o $file
+$assetName = "forge-installer-$version.tar.bz2"
+$downloadUrl = "https://github.com/Card-Forge/forge/releases/download/daily-snapshots/$assetName"
+$file = "$temp\$assetName"
+
+Write-Host "Descargando: $assetName"
+
+$curlExit = 0
+& curl.exe -L --fail --progress-bar $downloadUrl -o $file
+$curlExit = $LASTEXITCODE
+
+if ($curlExit -ne 0 -or -not (Test-Path $file) -or (Get-Item $file).Length -lt 1MB) {
+    Write-Host "ERROR: fallo al descargar $assetName"
+    Write-Host "URL: $downloadUrl"
+    exit 1
+}
 
 # -------------------------
 # EXTRACCIÓN 1
@@ -48,14 +73,14 @@ $process = Start-Process -FilePath $sevenZip `
 
 if ($process.ExitCode -ne 0) {
     Write-Host "ERROR: fallo al extraer bz2"
-    exit
+    exit 1
 }
 
 $tar = Get-ChildItem $temp -Filter "*.tar" | Select-Object -First 1
 
 if (-not $tar) {
-    Write-Host "ERROR: no se generó tar"
-    exit
+    Write-Host "ERROR: no se genero tar"
+    exit 1
 }
 
 # -------------------------
@@ -69,7 +94,7 @@ $process2 = Start-Process -FilePath $sevenZip `
 
 if ($process2.ExitCode -ne 0) {
     Write-Host "ERROR: fallo al extraer tar"
-    exit
+    exit 1
 }
 
 # -------------------------
@@ -81,13 +106,13 @@ if (-not $exe) {
     Write-Host "ERROR: forge.exe no encontrado en staging"
     Get-ChildItem $staging -Recurse
     Remove-Item $staging -Recurse -Force
-    exit
+    exit 1
 }
 
 # -------------------------
 # BACKUP SEGURO
 # -------------------------
-Write-Host "Aplicando actualización..."
+Write-Host "Aplicando actualizacion..."
 
 if (Test-Path $forge) {
 
@@ -95,7 +120,7 @@ if (Test-Path $forge) {
     Rename-Item $forge "backup"
 }
 
-# mover staging a forge (nombre dinámico)
+# mover staging a forge (nombre dinamico)
 $target = Split-Path $forge -Leaf
 Rename-Item $staging $target
 
@@ -104,7 +129,10 @@ Rename-Item $staging $target
 # -------------------------
 Invoke-WebRequest `
  "https://github.com/Card-Forge/forge/releases/download/daily-snapshots/version.txt" `
- -OutFile "$base\version.txt"
+ -OutFile "$base\version.txt" `
+ -UseBasicParsing
+
+Remove-Item "$base\temp_version.txt" -Force -ErrorAction SilentlyContinue
 
 # -------------------------
 # CLEANUP
