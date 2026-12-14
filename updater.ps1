@@ -1,144 +1,177 @@
+param(
+    # Version a instalar. Si no se indica, se consulta la ultima publicada.
+    [string]$Version
+)
+
 $base = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 $forge = if ($env:FORGE_DIR) { $env:FORGE_DIR } else { "$base\Forge" }
+$forge = $forge.TrimEnd('\')
 
+# staging y backup van junto a la carpeta de Forge para que los
+# Move-Item sean renombrados dentro del mismo disco.
+$forgeParent = Split-Path $forge -Parent
+$staging = Join-Path $forgeParent "staging"
+$backup = Join-Path $forgeParent "backup"
 $temp = "$base\temp"
-$staging = "$base\staging"
-$backup = "$base\backup"
 
-$sevenZip = "C:\Program Files\7-Zip\7z.exe"
+$versionUrl = "https://github.com/Card-Forge/forge/releases/download/daily-snapshots/version.txt"
 
-Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item $staging -Recurse -Force -ErrorAction SilentlyContinue
+# La barra de progreso de Invoke-WebRequest ralentiza mucho las descargas en PowerShell 5.1
+$ProgressPreference = 'SilentlyContinue'
 
+function Remove-WorkDirs {
+    Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item $staging -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+function Fail([string]$message) {
+    Write-Host "ERROR: $message"
+    Remove-WorkDirs
+    exit 1
+}
+
+# -------------------------
+# 7-ZIP
+# -------------------------
+$sevenZip = @(
+    "$env:ProgramFiles\7-Zip\7z.exe",
+    "${env:ProgramFiles(x86)}\7-Zip\7z.exe",
+    (Get-Command 7z.exe -ErrorAction SilentlyContinue).Source
+) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+
+if (-not $sevenZip) {
+    Write-Host "ERROR: no se encuentra 7-Zip."
+    Write-Host "Instalalo desde https://www.7-zip.org/ y vuelve a intentarlo."
+    exit 1
+}
+
+Remove-WorkDirs
 New-Item -ItemType Directory -Force -Path $temp | Out-Null
 New-Item -ItemType Directory -Force -Path $staging | Out-Null
 
-Write-Host "Obteniendo snapshot..."
+# Restos de versiones anteriores del updater
+Remove-Item "$base\temp_version.txt" -Force -ErrorAction SilentlyContinue
 
 # -------------------------
 # VERSION (sin API de GitHub)
 # -------------------------
-# Evita el rate limit de api.github.com: construimos la URL
-# directa con la version ya descargada por launcher.ps1.
-$versionFile = "$base\temp_version.txt"
-if (-not (Test-Path $versionFile)) {
-    $versionFile = "$base\version.txt"
-}
-
-if (-not (Test-Path $versionFile)) {
+# Evita el rate limit de api.github.com: construimos la URL directa del
+# asset. La version se pide siempre en el momento (nunca de un archivo
+# guardado), porque daily-snapshots solo conserva el ultimo build.
+if (-not $Version) {
+    Write-Host "Consultando ultima version..."
     try {
-        Invoke-WebRequest `
-            "https://github.com/Card-Forge/forge/releases/download/daily-snapshots/version.txt" `
-            -OutFile "$base\temp_version.txt" `
-            -UseBasicParsing
-        $versionFile = "$base\temp_version.txt"
+        $tmpVersion = "$temp\version.txt"
+        Invoke-WebRequest $versionUrl -OutFile $tmpVersion -UseBasicParsing
+        $Version = (Get-Content $tmpVersion -Raw).Trim()
     } catch {
-        Write-Host "ERROR: no se pudo obtener version.txt"
-        Write-Host $_.Exception.Message
-        exit 1
+        Fail "no se pudo obtener la ultima version ($($_.Exception.Message))"
     }
 }
 
-$version = (Get-Content $versionFile -Raw).Trim()
-if (-not $version) {
-    Write-Host "ERROR: version vacia"
-    exit 1
+$Version = $Version.Trim()
+if (-not $Version) {
+    Fail "version vacia"
 }
 
-$assetName = "forge-installer-$version.tar.bz2"
+$assetName = "forge-installer-$Version.tar.bz2"
 $downloadUrl = "https://github.com/Card-Forge/forge/releases/download/daily-snapshots/$assetName"
 $file = "$temp\$assetName"
 
+# -------------------------
+# DESCARGA
+# -------------------------
 Write-Host "Descargando: $assetName"
 
-$curlExit = 0
-& curl.exe -L --fail --progress-bar $downloadUrl -o $file
+& curl.exe -L --fail --retry 3 --progress-bar $downloadUrl -o $file
 $curlExit = $LASTEXITCODE
 
 if ($curlExit -ne 0 -or -not (Test-Path $file) -or (Get-Item $file).Length -lt 1MB) {
-    Write-Host "ERROR: fallo al descargar $assetName"
     Write-Host "URL: $downloadUrl"
-    exit 1
+    Fail "fallo al descargar $assetName (puede que se este publicando un snapshot nuevo; prueba en unos minutos)"
 }
 
 # -------------------------
-# EXTRACCIÓN 1
+# EXTRACCION 1 (bz2 -> tar)
 # -------------------------
 Write-Host "Extrayendo bz2..."
 
-$process = Start-Process -FilePath $sevenZip `
-    -ArgumentList "x `"$file`" -o`"$temp`" -y" `
-    -Wait -PassThru
-
-if ($process.ExitCode -ne 0) {
-    Write-Host "ERROR: fallo al extraer bz2"
-    exit 1
+& $sevenZip x $file "-o$temp" -y -bso0 -bsp1
+if ($LASTEXITCODE -ne 0) {
+    Fail "fallo al extraer bz2 (codigo $LASTEXITCODE)"
 }
 
 $tar = Get-ChildItem $temp -Filter "*.tar" | Select-Object -First 1
-
 if (-not $tar) {
-    Write-Host "ERROR: no se genero tar"
-    exit 1
+    Fail "no se genero tar"
 }
 
 # -------------------------
-# EXTRACCIÓN 2
+# EXTRACCION 2 (tar -> staging)
 # -------------------------
-Write-Host "Extrayendo tar con 7zip..."
+Write-Host "Extrayendo tar..."
 
-$process2 = Start-Process -FilePath $sevenZip `
-    -ArgumentList "x `"$($tar.FullName)`" -o`"$staging`" -y" `
-    -Wait -PassThru
-
-if ($process2.ExitCode -ne 0) {
-    Write-Host "ERROR: fallo al extraer tar"
-    exit 1
+& $sevenZip x $tar.FullName "-o$staging" -y -bso0 -bsp1
+if ($LASTEXITCODE -ne 0) {
+    Fail "fallo al extraer tar (codigo $LASTEXITCODE)"
 }
 
 # -------------------------
-# VALIDACIÓN
+# VALIDACION
 # -------------------------
+# Lo normal es que forge.exe quede en la raiz de staging. Si el tar
+# trae una carpeta contenedora, usamos esa carpeta como nueva instalacion.
 $exe = Get-ChildItem $staging -Recurse -Filter "forge.exe" | Select-Object -First 1
-
 if (-not $exe) {
-    Write-Host "ERROR: forge.exe no encontrado en staging"
-    Get-ChildItem $staging -Recurse
-    Remove-Item $staging -Recurse -Force
-    exit 1
+    Fail "forge.exe no encontrado en el paquete descargado"
 }
+$newForge = $exe.DirectoryName
 
 # -------------------------
-# BACKUP SEGURO
+# SUSTITUCION CON BACKUP
 # -------------------------
 Write-Host "Aplicando actualizacion..."
 
-if (Test-Path $forge) {
-
-    Remove-Item $backup -Recurse -Force -ErrorAction SilentlyContinue
-    Rename-Item $forge "backup"
+if (Test-Path $backup) {
+    try {
+        Remove-Item $backup -Recurse -Force -ErrorAction Stop
+    } catch {
+        Fail "no se pudo borrar el backup anterior en $backup ($($_.Exception.Message))"
+    }
 }
 
-# mover staging a forge (nombre dinamico)
-$target = Split-Path $forge -Leaf
-Rename-Item $staging $target
+$hadForge = Test-Path $forge
+if ($hadForge) {
+    try {
+        Move-Item $forge $backup -ErrorAction Stop
+    } catch {
+        Fail "no se pudo mover la instalacion actual. Cierra Forge si esta abierto y vuelve a intentarlo. ($($_.Exception.Message))"
+    }
+}
+
+try {
+    Move-Item $newForge $forge -ErrorAction Stop
+} catch {
+    $moveError = $_.Exception.Message
+    if ($hadForge) {
+        Write-Host "Restaurando la version anterior..."
+        Move-Item $backup $forge -ErrorAction SilentlyContinue
+    }
+    Fail "no se pudo colocar la nueva version en $forge ($moveError)"
+}
 
 # -------------------------
-# VERSION FILE
+# VERSION INSTALADA
 # -------------------------
-Invoke-WebRequest `
- "https://github.com/Card-Forge/forge/releases/download/daily-snapshots/version.txt" `
- -OutFile "$base\version.txt" `
- -UseBasicParsing
-
-Remove-Item "$base\temp_version.txt" -Force -ErrorAction SilentlyContinue
+# Se guarda la version que realmente se ha instalado, no la que haya
+# publicada ahora mismo (podria haber salido otra durante la descarga).
+Set-Content -Path "$base\version.txt" -Value $Version -NoNewline -Encoding ASCII
 
 # -------------------------
 # CLEANUP
 # -------------------------
-Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item $staging -Recurse -Force -ErrorAction SilentlyContinue
+Remove-WorkDirs
 
-Write-Host "Temp files eliminados"
-Write-Host "Update completado correctamente"
+Write-Host "Update completado correctamente ($Version)"
+exit 0

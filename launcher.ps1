@@ -1,16 +1,58 @@
 $base = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 $forge = if ($env:FORGE_DIR) { $env:FORGE_DIR } else { "$base\Forge" }
+$forge = $forge.TrimEnd('\')
 $versionFile = "$base\version.txt"
+$exe = "$forge\forge.exe"
+
+$versionUrl = "https://github.com/Card-Forge/forge/releases/download/daily-snapshots/version.txt"
+
+$ProgressPreference = 'SilentlyContinue'
+
+# Codigo de salida: 0 si todo fue bien, 1 si hubo algun error
+# (ForgeLauncher.bat solo hace pausa en ese caso).
+$exitCode = 0
 
 # -------------------------
-# DETECTAR INSTALACIÓN
+# ULTIMA VERSION PUBLICADA
 # -------------------------
-$forgeExists = Test-Path "$forge\forge.exe"
+function Get-LatestVersion {
+    $tmp = [System.IO.Path]::GetTempFileName()
+    try {
+        Invoke-WebRequest $versionUrl -OutFile $tmp -UseBasicParsing -TimeoutSec 15
+        $v = (Get-Content $tmp -Raw)
+        if ($v) { return $v.Trim() }
+        return $null
+    } catch {
+        return $null
+    } finally {
+        Remove-Item $tmp -Force -ErrorAction SilentlyContinue
+    }
+}
 
-if (-not $forgeExists) {
-    Write-Host "Forge no está instalado. Instalando por primera vez..."
-    & "$base\updater.ps1"
+function Invoke-Updater([string]$version) {
+    # Out-Host: la salida del updater (progreso de 7-Zip, etc.) va a la
+    # consola y no se mezcla con el valor que devuelve esta funcion.
+    & "$base\updater.ps1" -Version $version | Out-Host
+    return ($LASTEXITCODE -eq 0)
+}
+
+# -------------------------
+# DETECTAR INSTALACION
+# -------------------------
+if (-not (Test-Path $exe)) {
+
+    Write-Host "Forge no esta instalado. Instalando por primera vez..."
+
+    $latest = Get-LatestVersion
+    if (-not $latest) {
+        Write-Host "ERROR: no se pudo consultar la ultima version. Comprueba tu conexion a internet."
+        exit 1
+    }
+
+    if (-not (Invoke-Updater $latest)) {
+        $exitCode = 1
+    }
 }
 else {
 
@@ -20,39 +62,47 @@ else {
         ""
     }
 
-    $api = "https://github.com/Card-Forge/forge/releases/download/daily-snapshots/version.txt"
-    $tempVersion = "$base\temp_version.txt"
+    $latest = Get-LatestVersion
 
-    Invoke-WebRequest $api -OutFile $tempVersion -UseBasicParsing
-    $latest = (Get-Content $tempVersion -Raw).Trim()
+    if (-not $latest) {
 
-    Write-Host "Actual: $current"
-    Write-Host "Ultima: $latest"
-
-    if ($current -ne $latest) {
-
-        $choice = Read-Host "Hay update. Actualizar? (Y/N)"
-        
-        if ($choice -match "^[Yy]") {
-            & "$base\updater.ps1"
-        }
+        Write-Host "No se pudo comprobar si hay actualizaciones (sin conexion?)."
+        Write-Host "Abriendo la version instalada: $current"
 
     } else {
 
-        $choice = Read-Host "Tienes la ultima version. Quieres instalar Forge igualmente? (Y/N)"
+        Write-Host "Actual: $current"
+        Write-Host "Ultima: $latest"
+
+        $prompt = if ($current -ne $latest) {
+            "Hay update. Actualizar? (Y/N)"
+        } else {
+            "Tienes la ultima version. Quieres instalar Forge igualmente? (Y/N)"
+        }
+
+        $choice = Read-Host $prompt
 
         if ($choice -match "^[Yy]") {
-            & "$base\updater.ps1"
+            if (-not (Invoke-Updater $latest)) {
+                $exitCode = 1
+                if (Test-Path $exe) {
+                    Write-Host ""
+                    Write-Host "La actualizacion ha fallado. Abriendo la version instalada."
+                }
+            }
         }
     }
 }
 
-$exe = "$forge\forge.exe"
-
+# -------------------------
+# ARRANCAR FORGE
+# -------------------------
 if (Test-Path $exe) {
-    Start-Process $exe
+    Start-Process $exe -WorkingDirectory $forge
 } else {
     Write-Host "ERROR: forge.exe no existe"
-    Write-Host "Instalación incompleta o update fallido"
-    Read-Host "Enter para cerrar"
+    Write-Host "Instalacion incompleta o update fallido"
+    $exitCode = 1
 }
+
+exit $exitCode
