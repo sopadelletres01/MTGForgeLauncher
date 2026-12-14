@@ -3,6 +3,9 @@ temp/
 staging/
 temp_version.txt
 
+# Version de Forge instalada (estado local, lo escribe updater.ps1)
+version.txt
+
 # Forge
 Forge/
 
