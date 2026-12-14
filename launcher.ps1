@@ -38,6 +38,79 @@ function Invoke-Updater([string]$version) {
 }
 
 # -------------------------
+# JAVA
+# -------------------------
+# Forge necesita Java 17 o superior y no lo incluye. forge.exe lo busca en
+# JAVA_HOME, en el registro (JavaSoft) y en el PATH; aqui miramos lo mismo
+# para avisar con un mensaje claro. Es solo un aviso: Forge se intenta
+# abrir igualmente.
+$minJava = 17
+
+# Devuelve la version principal de un java.exe (8, 17, 21...) o 0
+function Get-JavaMajor([string]$javaExe) {
+    $v = $null
+
+    # Rapido: el archivo "release" de la instalacion (<home>\bin\java.exe -> <home>\release)
+    $release = Join-Path (Split-Path (Split-Path $javaExe -Parent) -Parent) "release"
+    if (Test-Path $release) {
+        $line = Select-String -Path $release -Pattern '^JAVA_VERSION="([^"]+)"' | Select-Object -First 1
+        if ($line) { $v = $line.Matches[0].Groups[1].Value }
+    }
+
+    # Si no hay "release" (p. ej. el acceso directo java8path de Oracle), se ejecuta java -version
+    if (-not $v) {
+        $out = (& $javaExe -version 2>&1 | Out-String)
+        if ($out -match 'version "([^"]+)"') { $v = $Matches[1] }
+    }
+
+    if (-not $v) { return 0 }
+    # "1.8.0_402" -> 8 ; "17.0.2" -> 17 ; "21" -> 21
+    $parts = $v.Split('.')
+    if ($parts[0] -eq "1" -and $parts.Count -gt 1) { return [int]$parts[1] }
+    return [int]($parts[0] -replace '\D.*$', '')
+}
+
+function Get-JavaExes {
+    $homes = @()
+    if ($env:JAVA_HOME) { $homes += $env:JAVA_HOME }
+
+    foreach ($root in 'HKLM:\SOFTWARE\JavaSoft', 'HKLM:\SOFTWARE\WOW6432Node\JavaSoft') {
+        foreach ($kind in 'JDK', 'JRE', 'Java Development Kit', 'Java Runtime Environment') {
+            Get-ChildItem "$root\$kind" -ErrorAction SilentlyContinue | ForEach-Object {
+                $h = (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).JavaHome
+                if ($h) { $homes += $h }
+            }
+        }
+    }
+
+    $exes = @($homes | ForEach-Object { Join-Path $_.TrimEnd('\') "bin\java.exe" })
+    $exes += Get-Command java.exe -All -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }
+
+    return $exes | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
+}
+
+function Test-Java {
+    $best = 0
+    foreach ($j in Get-JavaExes) {
+        try { $m = Get-JavaMajor $j } catch { $m = 0 }
+        if ($m -gt $best) { $best = $m }
+    }
+
+    if ($best -ge $minJava) { return $true }
+
+    Write-Host ""
+    if ($best -eq 0) {
+        Write-Host "AVISO: no se ha encontrado Java en este equipo."
+    } else {
+        Write-Host "AVISO: Java $best es demasiado antiguo para Forge."
+    }
+    Write-Host "Forge necesita Java $minJava o superior. Descargalo de:"
+    Write-Host "  https://adoptium.net/temurin/releases/"
+    Write-Host "Se intentara abrir Forge igualmente."
+    return $false
+}
+
+# -------------------------
 # DETECTAR INSTALACION
 # -------------------------
 if (-not (Test-Path $exe)) {
@@ -69,20 +142,19 @@ else {
         Write-Host "No se pudo comprobar si hay actualizaciones (sin conexion?)."
         Write-Host "Abriendo la version instalada: $current"
 
+    } elseif ($current -eq $latest) {
+
+        # Al dia: se abre Forge directamente, sin preguntar.
+        Write-Host "Forge esta al dia ($current)."
+
     } else {
 
-        Write-Host "Actual: $current"
-        Write-Host "Ultima: $latest"
+        Write-Host "Version instalada: $current"
+        Write-Host "Nueva version:     $latest"
 
-        $prompt = if ($current -ne $latest) {
-            "Hay update. Actualizar? (Y/N)"
-        } else {
-            "Tienes la ultima version. Quieres instalar Forge igualmente? (Y/N)"
-        }
+        $choice = Read-Host "Hay una version nueva. Actualizar? (S/N)"
 
-        $choice = Read-Host $prompt
-
-        if ($choice -match "^[Yy]") {
+        if ($choice -match "^[SsYy]") {
             if (-not (Invoke-Updater $latest)) {
                 $exitCode = 1
                 if (Test-Path $exe) {
@@ -98,6 +170,9 @@ else {
 # ARRANCAR FORGE
 # -------------------------
 if (Test-Path $exe) {
+    if (-not (Test-Java)) {
+        $exitCode = 1
+    }
     Start-Process $exe -WorkingDirectory $forge
 } else {
     Write-Host "ERROR: forge.exe no existe"

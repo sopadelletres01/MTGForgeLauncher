@@ -141,7 +141,15 @@ if (Test-Path $backup) {
     }
 }
 
+$versionFile = "$base\version.txt"
+$backupVersionFile = "$base\backup_version.txt"
+
+# El backup anterior ya no existe: su version deja de tener sentido
+Remove-Item $backupVersionFile -Force -ErrorAction SilentlyContinue
+
 $hadForge = Test-Path $forge
+$oldVersion = if (Test-Path $versionFile) { (Get-Content $versionFile -Raw).Trim() } else { "" }
+
 if ($hadForge) {
     try {
         Move-Item $forge $backup -ErrorAction Stop
@@ -166,7 +174,13 @@ try {
 # -------------------------
 # Se guarda la version que realmente se ha instalado, no la que haya
 # publicada ahora mismo (podria haber salido otra durante la descarga).
-Set-Content -Path "$base\version.txt" -Value $Version -NoNewline -Encoding ASCII
+Set-Content -Path $versionFile -Value $Version -NoNewline -Encoding ASCII
+
+# Version que queda en backup/, para poder restaurarla con
+# RestaurarVersionAnterior.bat
+if ($hadForge -and $oldVersion) {
+    Set-Content -Path $backupVersionFile -Value $oldVersion -NoNewline -Encoding ASCII
+}
 
 # -------------------------
 # CLEANUP
